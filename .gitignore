@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.so
+*.o
+*.bak
+build/
+.cache/
+logs/
+cache/
+*.log
+*.json
+!config/*.json

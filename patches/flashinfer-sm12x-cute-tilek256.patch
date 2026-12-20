@@ -1,0 +1,47 @@
+--- a/flashinfer/gemm/kernels/sm12x_cute/policy.py
++++ b/flashinfer/gemm/kernels/sm12x_cute/policy.py
+@@ -2,9 +2,25 @@
+ # SPDX-License-Identifier: Apache-2.0
+ """Admission for independent and persistent ping-pong NVFP4 kernels."""
+ 
++import os
+ from typing import NamedTuple
+ 
+-VERSION = "sm12x_cute_nvfp4_v5"
++
++def _sm120_tilek256_enabled() -> bool:
++    return os.environ.get("SGLANG_SM120_CUTE_TILEK256", "0") == "1"
++
++
++def _allow_sm121_raw(compute_capability) -> bool:
++    return compute_capability == (12, 1) or (
++        compute_capability == (12, 0) and _sm120_tilek256_enabled()
++    )
++
++
++VERSION = (
++    "sm12x_cute_nvfp4_v5_tk256"
++    if _sm120_tilek256_enabled()
++    else "sm12x_cute_nvfp4_v5"
++)
+ SMALL = ("independent",)
+ TMA = ("independent_tma",)
+ 
+@@ -76,7 +92,7 @@
+     if m % 128 == 0 and n % 128 == 0 and k % 256 == 0:
+         choices += RAW_TACTICS
+         preferred = _SM121_RAW.get((m, n, k))
+-        if compute_capability == (12, 1) and preferred is not None:
++        if _allow_sm121_raw(compute_capability) and preferred is not None:
+             choices += (preferred,)
+     return choices
+ 
+@@ -92,7 +108,7 @@
+ def default_tactic(m, n, k, *, compute_capability=None):
+     choices = valid_tactics(m, n, k, compute_capability=compute_capability)
+     if len(choices) > 2:
+-        if compute_capability == (12, 1) and (m, n, k) in _SM121_RAW:
++        if _allow_sm121_raw(compute_capability) and (m, n, k) in _SM121_RAW:
+             return _SM121_RAW[m, n, k]
+         return RAW_TACTICS[int(n >= k)]
+     return SMALL if m <= 64 else TMA
