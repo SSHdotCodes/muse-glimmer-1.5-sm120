@@ -2190,6 +2190,40 @@ index 2ff38aa..5d13e25 100755
 +        num_warps=4,
 +    )
 +    return x_gs_out, alpha_out
+diff --git a/python/sglang/srt/managers/tokenizer_manager.py b/python/sglang/srt/managers/tokenizer_manager.py
+index 8c975a7..50817eb 100644
+--- a/python/sglang/srt/managers/tokenizer_manager.py
++++ b/python/sglang/srt/managers/tokenizer_manager.py
+@@ -5799,15 +5799,26 @@ class SignalHandler:
+             f"SIGTERM received. {signum=} {frame=}. Draining requests and shutting down..."
+         )
+         self.tokenizer_manager.gracefully_exit = True
++        # Stop the watchdog non-blockingly so child SIGTERM exits during a
++        # control-group shutdown do not trigger a SIGQUIT self-SIGKILL.
++        if self.tokenizer_manager._subprocess_watchdog is not None:
++            self.tokenizer_manager._subprocess_watchdog._stop_event.set()
+ 
+     def running_phase_sigquit_handler(self, signum=None, frame=None):
+-        logger.error(
+-            f"SIGQUIT received. {signum=}, {frame=}. It usually means one child failed."
+-        )
+         # Stop subprocess watchdog before killing processes to prevent false-positive
+         # crash detection during normal shutdown
+         if self.tokenizer_manager._subprocess_watchdog is not None:
+             self.tokenizer_manager._subprocess_watchdog.stop()
++        if self.tokenizer_manager.gracefully_exit:
++            logger.warning(
++                f"SIGQUIT received during graceful shutdown ({signum=}); "
++                "cleaning up child processes without self-SIGKILL."
++            )
++            kill_process_tree(os.getpid(), include_parent=False)
++            return
++        logger.error(
++            f"SIGQUIT received. {signum=}, {frame=}. It usually means one child failed."
++        )
+         self.tokenizer_manager.dump_requests_before_crash()
+         kill_process_tree(os.getpid())
+ 
 diff --git a/python/sglang/srt/mem_cache/kv_cache_configurator.py b/python/sglang/srt/mem_cache/kv_cache_configurator.py
 index c7f982f..682fc71 100644
 --- a/python/sglang/srt/mem_cache/kv_cache_configurator.py
@@ -3873,3 +3907,27 @@ index 68fb29f..94037ff 100644
          )
  
          # Avoid copying large hidden-state buffers to CPU in overlap scheduling.
+diff --git a/python/sglang/srt/utils/watchdog.py b/python/sglang/srt/utils/watchdog.py
+index dd5541b..a085ae3 100644
+--- a/python/sglang/srt/utils/watchdog.py
++++ b/python/sglang/srt/utils/watchdog.py
+@@ -230,8 +230,19 @@ class SubprocessWatchdog:
+ 
+     def _check_processes(self) -> bool:
+         for proc, name in zip(self._processes, self._names):
++            if self._stop_event.is_set():
++                return True
+             if proc.is_alive() or proc.exitcode == 0:
+                 continue
++            if proc.exitcode == -signal.SIGTERM:
++                # During a control-group SIGTERM (e.g. systemd stop), a child can
++                # exit with -SIGTERM slightly before our SIGTERM handler sets
++                # _stop_event. Wait briefly so normal shutdown is not misreported
++                # as a crash while still catching a standalone child kill.
++                if self._stop_event.wait(0.5):
++                    return True
++            if self._stop_event.is_set():
++                return True
+ 
+             logger.error(
+                 f"Subprocess {name} (pid={proc.pid}) crashed "
