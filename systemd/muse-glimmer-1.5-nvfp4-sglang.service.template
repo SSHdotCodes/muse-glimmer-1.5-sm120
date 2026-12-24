@@ -3,7 +3,7 @@ Description=Meta Muse Glimmer 1.5 30B NVFP4 QAD + DFlash-2 (SM120 Wave 11) on SG
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=300
-StartLimitBurst=2
+StartLimitBurst=3
 
 [Service]
 Type=simple
@@ -14,7 +14,8 @@ Environment=VENV_DIR=<APP_DIR>/venv
 Environment=APP_DIR=<APP_DIR>
 Environment=CUDA_HOME=/usr/local/cuda-13.4
 ExecStart=<REPO_DIR>/scripts/run.sh
-Restart=no
+Restart=on-failure
+RestartSec=5
 SuccessExitStatus=143 SIGTERM
 TimeoutStartSec=0
 TimeoutStopSec=90
